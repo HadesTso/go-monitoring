@@ -36,29 +36,50 @@ type callResult struct {
 	Truncated bool    `json:"truncated,omitempty"`
 }
 
-// Call 表示一次可跨协程传递的调用。未开启观察时为 nil，仍可调用 Step 和 End。
+// Call 表示一次可跨协程传递的调用。未开启看板且未命中观察会话时为 nil，仍可调用 Step 和 End。
 type Call struct {
 	mu          sync.Mutex
 	session     *observation
 	start, last time.Time
 	result      callResult
+	web         *webDashboard
+	webID       uint64 // 网页记录使用独立序号，避免与 Unix 观察会话混淆
+	stages      map[string]bool
 }
 
-// Begin 开始一次预注册调用。仅当前命中观察点且尚有候选名额时才分配样本。
+// Begin 开始一次预注册调用。看板统计所有注册调用，Unix 观察会话另受时间和数量限制。
 func (s *Server) Begin(point string) *Call {
 	if s == nil {
 		return nil
 	}
 	session := s.active.Load()
-	if session == nil || session.point != point || session.started.Load() >= maxCandidates {
+	web := s.web.Load()
+	if session == nil && web == nil {
+		return nil
+	}
+	allowed, registered := s.points[point]
+	if !registered {
 		return nil
 	}
 	now := time.Now()
-	id := session.started.Add(1)
-	if id > maxCandidates || !now.Before(session.deadline) {
+	var id uint32
+	if session != nil && session.point == point && now.Before(session.deadline) && session.started.Load() < maxCandidates {
+		id = session.started.Add(1)
+	}
+	if id == 0 || id > maxCandidates {
+		session = nil
+	}
+	if session == nil && web == nil {
 		return nil
 	}
-	return &Call{session: session, start: now, last: now, result: callResult{ID: id, Point: session.point}}
+	c := &Call{session: session, start: now, last: now, result: callResult{ID: id, Point: point}, web: web}
+	if web != nil {
+		c.webID = web.begin(point, now)
+		c.stages = allowed
+	} else {
+		c.stages = session.stages
+	}
+	return c
 }
 
 // Step 标记一个阶段结束，记录自上个有效标记以来的耗时。只接受已注册的阶段名。
@@ -68,7 +89,7 @@ func (c *Call) Step(name string) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.session == nil || !c.session.stages[name] {
+	if !c.stages[name] {
 		return
 	}
 	if len(c.result.Stages) >= maxStages {
@@ -78,6 +99,9 @@ func (c *Call) Step(name string) {
 	now := time.Now()
 	c.result.Stages = append(c.result.Stages, stage{Name: name, Duration: now.Sub(c.last).Microseconds()})
 	c.last = now
+	if c.web != nil {
+		c.web.update(c.webID, c.result)
+	}
 }
 
 // End 仅记录首次结束时的错误状态，不访问错误内容。结果只投递至开始时的会话。
@@ -88,14 +112,27 @@ func (c *Call) End(err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	session := c.session
-	if session == nil {
+	if session == nil && c.web == nil {
 		return
 	}
 	c.session = nil
+	c.stages = nil
 	c.result.Total = time.Since(c.start).Microseconds()
 	c.result.Result = "ok"
 	if err != nil {
 		c.result.Result = "error"
+	}
+	if c.web != nil {
+		c.web.update(c.webID, c.result)
+		c.web = nil
+	}
+	if session == nil {
+		return
+	}
+	// Unix watch 仍仅输出终态，网页的阶段信息不会改变原有协议。
+	if session.stages == nil {
+		c.result.Stages = nil
+		c.result.Truncated = false
 	}
 	// 每个候选最多产生一条记录，通道容量等于候选上限，客户端不会阻塞调用方。
 	session.results <- c.result

@@ -20,6 +20,8 @@ type Server struct {
 	listener net.Listener
 	points   map[string]map[string]bool // 启动时复制白名单，避免受调用方后续修改影响
 	active   atomic.Pointer[observation]
+	web      atomic.Pointer[webDashboard] // 未启用时保持空指针，避免后台采样
+	webMu    sync.Mutex                   // 串行化网页启动与服务关闭
 	ctx      context.Context
 	cancel   context.CancelFunc
 	wg       sync.WaitGroup
@@ -81,8 +83,13 @@ func (s *Server) Close() error {
 		return nil
 	}
 	s.once.Do(func() {
+		s.webMu.Lock()
 		s.cancel()
-		s.closeErr = s.listener.Close()
+		if web := s.web.Swap(nil); web != nil {
+			s.closeErr = web.http.Close()
+		}
+		s.webMu.Unlock()
+		s.closeErr = errors.Join(s.closeErr, s.listener.Close())
 		s.wg.Wait()
 		s.closeErr = errors.Join(s.closeErr, os.Remove(filepath.Dir(s.Socket())))
 	})

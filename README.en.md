@@ -6,7 +6,65 @@ Inspect a running Go process, watch calls for errors, and trace where time goes 
 
 Diagnostics are off by default. Call `Start` to open a Unix domain socket in a private temporary directory (mode `0700`). Call `Close` to end the session and remove the socket and directory.
 
-## Run the example
+## Install
+
+Run this command in your application’s Go module to install v0.2.0.
+
+```sh
+go get github.com/HadesTso/go-monitoring@v0.2.0
+```
+
+## Local web dashboard
+
+Run the published demo directly with Go.
+
+```sh
+GOWORK=off go run github.com/HadesTso/go-monitoring/examples/web@v0.2.0
+```
+
+Run the [continuous demo](examples/web/main.go) from the repository root and open the printed `http://127.0.0.1:port/` URL. The Chinese dashboard shows live Go runtime samples and measured stage times for simulated jobs, including failures. Press Ctrl+C to stop.
+
+```sh
+GOWORK=off go run ./examples/web
+```
+
+The demo picks a free port by default. Append `-port 8090` to use a fixed port. The binary embeds all HTML, CSS, and JavaScript for offline use. The listener binds to IPv4 loopback only. Other users on the same machine can access the URL. The Unix socket remains available independently.
+
+Register your points once when the process starts, then opt into the dashboard with `StartWeb`. This snippet assumes an enclosing function that returns an error.
+
+```go
+server, err := monitoring.Start(map[string][]string{
+    "daily_report": {"fetch", "save"},
+})
+if err != nil {
+    return err
+}
+defer server.Close()
+url, err := server.StartWeb(0)
+if err != nil {
+    return err
+}
+fmt.Println(url)
+```
+
+Call `Begin` for each job and `End` once on every exit path. Substitute your application’s own `fetch` and `save` functions.
+
+```go
+call := server.Begin("daily_report")
+rows, err := fetch()
+call.Step("fetch")
+if err == nil {
+    err = save(rows)
+    call.Step("save")
+}
+call.End(err)
+```
+
+- The server samples heap usage, goroutine count, and cumulative GC cycles every second. View the last minute or five minutes. Pausing the page keeps the sampler running. The page retries automatically after a disconnect.
+- Counters cover registered calls since the dashboard started. Search the 100 most recently started calls by name, status, and minimum duration. Select a row to inspect up to 16 stages. Errors appear only as failure status.
+- `server.Close()` closes both listeners. History lives in process memory. Inspect short-lived scheduled commands while they run and persist a summary separately if you need history across executions.
+
+## Unix socket example
 
 From the repository root, run the [example](examples/basic/main.go) with the following command.
 
@@ -44,7 +102,7 @@ Each `Server` allows one active observation session at a time. A session lasts u
 For local development, place your module and the `go-monitoring` checkout in sibling directories. Add these lines to your module’s `go.mod` file.
 
 ```go
-require github.com/HadesTso/go-monitoring v0.0.0
+require github.com/HadesTso/go-monitoring v0.2.0
 replace github.com/HadesTso/go-monitoring => ../go-monitoring
 ```
 

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>进程监控 · Go Monitoring</title>
+  <link rel="stylesheet" href="/dashboard.css">
+  <script defer src="/dashboard.js"></script>
+</head>
+<body>
+<header><div class="wrap bar">
+  <div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#3859da"/><path d="M5 19h6l4-10 6 18 4-11 2 3h4" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Go Monitoring</div>
+  <div class="controls"><span id="connection" role="status">连接中</span><time id="updated"></time>
+    <button id="pause"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 4v12M14 4v12"/></svg><span>暂停刷新</span></button>
+  </div>
+</div></header>
+<main class="wrap">
+  <section aria-labelledby="overview">
+    <div class="heading"><div><h1 id="overview">进程概览</h1><div id="meta">正在读取进程信息…</div></div>
+      <div id="range" role="group" aria-label="趋势时间范围"><button value="60" aria-pressed="true">近 1 分钟</button><button value="300" aria-pressed="false">近 5 分钟</button></div>
+    </div>
+    <div id="charts" class="surface"></div>
+  </section>
+  <section aria-labelledby="tasks">
+    <div class="heading task-header"><h2 id="tasks">任务调用</h2>
+      <div id="counts" aria-label="自看板启动以来的统计">
+        <span>累计调用 <b id="total">—</b></span><span class="running">运行中 <b id="running">—</b></span>
+        <span class="ok">成功 <b id="success">—</b></span><span class="error">失败 <b id="failed">—</b></span>
+      </div>
+    </div>
+    <div class="surface">
+      <div class="filters">
+        <label class="search"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="m12 12 5 5"/></svg><input type="search" id="query" aria-label="搜索任务名称" placeholder="搜索任务名称" maxlength="48"></label>
+        <select id="state" aria-label="任务状态"><option value="">全部状态</option><option value="running">运行中</option><option value="ok">成功</option><option value="error">失败</option></select>
+        <select id="slow" aria-label="最短耗时"><option value="0">全部耗时</option><option value="100">≥ 100 ms</option><option value="500">≥ 500 ms</option><option value="1000">≥ 1 s</option><option value="3000">≥ 3 s</option></select>
+        <span id="scope">最近 100 次调用</span>
+      </div>
+      <table aria-label="最近调用"><thead><tr><th>任务名称</th><th>状态</th><th>开始时间</th><th>耗时</th><th>阶段耗时分布</th><th>详情</th></tr></thead><tbody id="rows"></tbody></table>
+      <div id="empty">等待任务调用…</div>
+      <div class="pager"><span id="page-label"></span><button id="prev">上一页</button><button id="next">下一页</button></div>
+    </div>
+  </section>
+</main>
+<dialog id="detail" aria-labelledby="detail-title">
+  <div class="heading"><h2 id="detail-title">调用详情</h2><button id="close" aria-label="关闭详情"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4 4 12 12M4 16 16 4"/></svg></button></div>
+  <div id="detail-content"></div>
+</dialog>
+</body>
+</html>
