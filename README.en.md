@@ -8,18 +8,58 @@ Diagnostics are off by default. Call `Start` to open a Unix domain socket in a p
 
 ## Install
 
-Run this command in your application’s Go module to install v0.2.0.
+Run this command in your application’s Go module to install v0.2.1.
 
 ```sh
-go get github.com/HadesTso/go-monitoring@v0.2.0
+go get github.com/HadesTso/go-monitoring@v0.2.1
 ```
+
+## Save an offline HTML report when a job ends
+
+From the repository root, run the [single-job example](examples/report/main.go) and open the printed HTML file after the process exits. The second command simulates a job failure.
+
+```sh
+GOWORK=off go run ./examples/report -dir ./reports
+GOWORK=off go run ./examples/report -dir ./reports -fail
+```
+
+For an existing server, call `server.EnableReport("daily_report", "./reports")` once before the first `Begin`. This example imports `log` and `github.com/HadesTso/go-monitoring`. Inside `work`, call `call.Step("fetch")` and `call.Step("save")` as each stage ends. The wrapper returns the job's own result even if diagnostics or file creation fail.
+
+```go
+func runJob(work func(*monitoring.Call) error) error {
+    server, err := monitoring.Start(map[string][]string{
+        "daily_report": {"fetch", "save"},
+    })
+    if err != nil {
+        log.Print(err)
+        return work(nil)
+    }
+    defer server.Close()
+    if err := server.EnableReport("daily_report", "./reports"); err != nil {
+        log.Print(err)
+    }
+    call := server.Begin("daily_report")
+    jobErr := work(call)
+    call.End(jobErr)
+    if path, writeErr := call.Report(); writeErr != nil {
+        log.Print(writeErr)
+    } else if path != "" {
+        log.Print(path)
+    }
+    return jobErr
+}
+```
+
+- Reports are opt-in for one registered point per server. They work independently of the web dashboard and alongside Unix observations. The first `End` per call writes a self-contained Chinese HTML file synchronously. Concurrent runs get unique filenames. Choose a trusted directory and manage file retention there. New directories use mode `0700` and files use `0600`.
+- The optional `Report()` accessor returns the absolute path or export error. It returns an empty path and nil when disabled or before completion. When more than 100 calls are unfinished, new calls are not sampled and `Report()` returns an error. `End` still finishes with the job's own result. Wait for all calls to finish `End` on both success and failure before closing the server and exiting. Forced termination can interrupt export.
+- Each file shows the point name, start and end times, status, total duration up to the start of `End`, and the duration and percentage of up to 16 stages. Errors appear only as failure status. The sampler reads the runtime at the start, each recorded stage, the end, and every 500 ms during the call. Long runs keep up to 301 samples by downsampling while retaining both endpoints. Heap usage, goroutines, GC cycles and pause time cover the entire process, including concurrent work.
 
 ## Local web dashboard
 
 Run the published demo directly with Go.
 
 ```sh
-GOWORK=off go run github.com/HadesTso/go-monitoring/examples/web@v0.2.0
+GOWORK=off go run github.com/HadesTso/go-monitoring/examples/web@v0.2.1
 ```
 
 Run the [continuous demo](examples/web/main.go) from the repository root and open the printed `http://127.0.0.1:port/` URL. The Chinese dashboard shows live Go runtime samples and measured stage times for simulated jobs, including failures. Press Ctrl+C to stop.
@@ -62,7 +102,7 @@ call.End(err)
 
 - The server samples heap usage, goroutine count, and cumulative GC cycles every second. View the last minute or five minutes. Pausing the page keeps the sampler running. The page retries automatically after a disconnect.
 - Counters cover registered calls since the dashboard started. Search the 100 most recently started calls by name, status, and minimum duration. Select a row to inspect up to 16 stages. Errors appear only as failure status.
-- `server.Close()` closes both listeners. History lives in process memory. Inspect short-lived scheduled commands while they run and persist a summary separately if you need history across executions.
+- `server.Close()` closes both listeners. Live dashboard history lives in process memory. For short-lived jobs, enable offline reports as described above.
 
 ## Unix socket example
 
@@ -102,7 +142,7 @@ Each `Server` allows one active observation session at a time. A session lasts u
 For local development, place your module and the `go-monitoring` checkout in sibling directories. Add these lines to your module’s `go.mod` file.
 
 ```go
-require github.com/HadesTso/go-monitoring v0.2.0
+require github.com/HadesTso/go-monitoring v0.2.1
 replace github.com/HadesTso/go-monitoring => ../go-monitoring
 ```
 
@@ -146,3 +186,7 @@ Run these commands from the repository root.
 GOWORK=off go test -race ./...
 GOWORK=off go vet ./...
 ```
+
+## Change log
+
+- 2026-12-17: Released v0.2.1 with opt-in offline HTML reports, keeping the v0.2.0 `Start`, `StartWeb`, `Begin`, `Step`, `End`, and `Close` call patterns.

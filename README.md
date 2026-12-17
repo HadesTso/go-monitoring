@@ -6,18 +6,58 @@ Go 1.21+ 的本机诊断包，只依赖标准库。导入包时没有监听或�
 
 ## 安装
 
-在调用方的 Go 模块中安装 v0.2.0。
+在调用方的 Go 模块中安装 v0.2.1。
 
 ```sh
-go get github.com/HadesTso/go-monitoring@v0.2.0
+go get github.com/HadesTso/go-monitoring@v0.2.1
 ```
+
+## 任务结束后自动保存 HTML 报告
+
+在仓库根目录运行[单次任务示例](examples/report/main.go)，进程退出后，双击终端打印的 HTML 文件即可离线查看。第二条命令模拟任务失败。
+
+```sh
+GOWORK=off go run ./examples/report -dir ./reports
+GOWORK=off go run ./examples/report -dir ./reports -fail
+```
+
+已有服务只需在首次 `Begin` 前调用一次 `server.EnableReport("daily_report", "./reports")`。以下示例使用 `log` 和 `github.com/HadesTso/go-monitoring`，业务函数 `work` 在阶段结束时调用 `call.Step("fetch")` 和 `call.Step("save")`。监控启动或写入失败时仍返回原业务结果。
+
+```go
+func runJob(work func(*monitoring.Call) error) error {
+    server, err := monitoring.Start(map[string][]string{
+        "daily_report": {"fetch", "save"},
+    })
+    if err != nil {
+        log.Print(err)
+        return work(nil)
+    }
+    defer server.Close()
+    if err := server.EnableReport("daily_report", "./reports"); err != nil {
+        log.Print(err)
+    }
+    call := server.Begin("daily_report")
+    jobErr := work(call)
+    call.End(jobErr)
+    if path, writeErr := call.Report(); writeErr != nil {
+        log.Print(writeErr)
+    } else if path != "" {
+        log.Print(path)
+    }
+    return jobErr
+}
+```
+
+- 每个 Server 可指定一个已注册的任务名。默认关闭。无需启动 Web 服务，也可和已有看板、Unix 观察会话共用。每次调用首次 `End` 时同步保存一份报告，同名并发调用各自使用随机文件名。新建目录权限为 `0700`，文件为 `0600`，请选择可信目录并自行管理历史文件。
+- 可选的 `Report()` 只读取已保存的绝对路径或导出错误。未启用或尚未结束时返回空路径和 nil。同时未结束的调用超过 100 个时，新调用不再采样，`Report()` 返回错误。`End` 仍按原任务结果结束。在关闭服务和退出进程前，确保每条成功或失败路径都已执行完 `End`。进程被强制终止时无法保证生成报告。
+- 报告显示任务名、起止时间、结果、总耗时和最多 16 个阶段的耗时及占比。总耗时计至 `End` 开始，错误仅记录失败状态。开始、有效阶段和结束时取样，运行期间每 500 毫秒采样一次。每次调用最多保留 301 个样本，长任务以降采样保留首尾。堆、协程、GC 和暂停时间反映整个进程，包含同期其他任务的活动。
 
 ## 本机实时看板
 
 可直接运行发布版示例。
 
 ```sh
-GOWORK=off go run github.com/HadesTso/go-monitoring/examples/web@v0.2.0
+GOWORK=off go run github.com/HadesTso/go-monitoring/examples/web@v0.2.1
 ```
 
 在仓库根目录启动[持续运行示例](examples/web/main.go)，打开终端打印的 `http://127.0.0.1:端口/`。示例循环执行模拟任务，展示实际测得的运行时数据、阶段耗时和模拟失败。按 Ctrl+C 退出。
@@ -60,7 +100,7 @@ call.End(err)
 
 - 每秒采集当前进程的堆内存、协程和累计 GC 次数，可切换最近 1 或 5 分钟。暂停按钮冻结页面刷新，后台继续采样。连接中断时页面自动重试。
 - 看板启用后累计统计所有已注册观察点的调用。列表按开始时间展示最近 100 次，支持按名称、状态和最短耗时筛选。点击一行查看最多 16 个阶段的耗时。错误仅记录失败状态。
-- `server.Close()` 关闭看板和 Unix 套接字。历史数据仅保存在当前进程内存里，进程退出即结束。短时定时命令需要在运行期间查看，跨次统计请在退出前另行保存任务摘要。
+- `server.Close()` 关闭看板和 Unix 套接字。实时看板历史保存在进程内存中。短时定时命令可按上文开启离线报告。
 
 ## Unix 套接字示例
 
@@ -86,7 +126,7 @@ printf 'trace job 10s 3 20ms\n' | nc -U "$sock"
 本地联调时，假设调用方模块与 `go-monitoring` 源码目录同级，在调用方的 `go.mod` 中添加以下内容。
 
 ```go
-require github.com/HadesTso/go-monitoring v0.2.0
+require github.com/HadesTso/go-monitoring v0.2.1
 replace github.com/HadesTso/go-monitoring => ../go-monitoring
 ```
 
@@ -123,3 +163,7 @@ func main() {
 GOWORK=off go test -race ./...
 GOWORK=off go vet ./...
 ```
+
+## 变更记录
+
+- 2026-12-17：发布 v0.2.1，新增按任务显式启用的离线 HTML 报告，保留 v0.2.0 的 `Start`、`StartWeb`、`Begin`、`Step`、`End` 和 `Close` 调用方式。

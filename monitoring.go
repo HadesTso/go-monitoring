@@ -1,4 +1,5 @@
-// Package monitoring 通过本机 Unix 套接字按需观察 Go 运行时及预先注册的调用。
+// Package monitoring 按需观察 Go 运行时及预先注册的调用，可通过本机 Unix 套接字、
+// Web 看板或任务结束后的离线 HTML 报告输出。导入包本身不会监听或采样。
 package monitoring
 
 import (
@@ -17,16 +18,17 @@ import (
 
 // Server 管理一个私有套接字和一个观察会话。请使用 Start 创建，关闭后可安全调用 Begin。
 type Server struct {
-	listener net.Listener
-	points   map[string]map[string]bool // 启动时复制白名单，避免受调用方后续修改影响
-	active   atomic.Pointer[observation]
-	web      atomic.Pointer[webDashboard] // 未启用时保持空指针，避免后台采样
-	webMu    sync.Mutex                   // 串行化网页启动与服务关闭
-	ctx      context.Context
-	cancel   context.CancelFunc
-	wg       sync.WaitGroup
-	once     sync.Once
-	closeErr error
+	listener    net.Listener
+	points      map[string]map[string]bool // 启动时复制白名单，避免受调用方后续修改影响
+	active      atomic.Pointer[observation]
+	web         atomic.Pointer[webDashboard] // 未启用时保持空指针，避免后台采样
+	reports     atomic.Pointer[reporter]
+	lifecycleMu sync.Mutex // 串行化看板、报告启动与服务关闭
+	ctx         context.Context
+	cancel      context.CancelFunc
+	wg          sync.WaitGroup
+	once        sync.Once
+	closeErr    error
 }
 
 // Start 显式开启本机监听。points 的键是观察点名，值是允许输出的阶段名。
@@ -83,12 +85,13 @@ func (s *Server) Close() error {
 		return nil
 	}
 	s.once.Do(func() {
-		s.webMu.Lock()
+		s.lifecycleMu.Lock()
 		s.cancel()
+		s.reports.Store(nil)
 		if web := s.web.Swap(nil); web != nil {
 			s.closeErr = web.http.Close()
 		}
-		s.webMu.Unlock()
+		s.lifecycleMu.Unlock()
 		s.closeErr = errors.Join(s.closeErr, s.listener.Close())
 		s.wg.Wait()
 		s.closeErr = errors.Join(s.closeErr, os.Remove(filepath.Dir(s.Socket())))

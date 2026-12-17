@@ -36,7 +36,7 @@ type callResult struct {
 	Truncated bool    `json:"truncated,omitempty"`
 }
 
-// Call 表示一次可跨协程传递的调用。未开启看板且未命中观察会话时为 nil，仍可调用 Step 和 End。
+// Call 表示一次可跨协程传递的调用。未启用相关观察时为 nil，仍可调用 Step 和 End。
 type Call struct {
 	mu          sync.Mutex
 	session     *observation
@@ -45,6 +45,8 @@ type Call struct {
 	web         *webDashboard
 	webID       uint64 // 网页记录使用独立序号，避免与 Unix 观察会话混淆
 	stages      map[string]bool
+	report      *taskReport
+	reportErr   error // 报告未能接管本次调用时，供 Report 返回
 }
 
 // Begin 开始一次预注册调用。看板统计所有注册调用，Unix 观察会话另受时间和数量限制。
@@ -54,7 +56,11 @@ func (s *Server) Begin(point string) *Call {
 	}
 	session := s.active.Load()
 	web := s.web.Load()
-	if session == nil && web == nil {
+	reports := s.reports.Load()
+	if reports != nil && reports.point != point {
+		reports = nil
+	}
+	if session == nil && web == nil && reports == nil {
 		return nil
 	}
 	allowed, registered := s.points[point]
@@ -69,12 +75,23 @@ func (s *Server) Begin(point string) *Call {
 	if id == 0 || id > maxCandidates {
 		session = nil
 	}
-	if session == nil && web == nil {
+	if session == nil && web == nil && reports == nil {
 		return nil
 	}
 	c := &Call{session: session, start: now, last: now, result: callResult{ID: id, Point: point}, web: web}
 	if web != nil {
 		c.webID = web.begin(point, now)
+	}
+	if reports != nil {
+		c.report, c.reportErr = reports.begin(now)
+	}
+	if web != nil || c.report != nil {
+		c.stages = allowed
+	} else if session == nil {
+		if c.reportErr == nil {
+			return nil
+		}
+		// 保留调用对象，让调用方在 End 后仍可通过 Report 得知导出失败。
 		c.stages = allowed
 	} else {
 		c.stages = session.stages
@@ -97,14 +114,22 @@ func (c *Call) Step(name string) {
 		return
 	}
 	now := time.Now()
+	var sample webSample
+	if c.report != nil {
+		// 读数与阶段时间同时取得，避免等待报告锁时把后续耗时算进本阶段。
+		sample = processSample()
+	}
 	c.result.Stages = append(c.result.Stages, stage{Name: name, Duration: now.Sub(c.last).Microseconds()})
 	c.last = now
+	if c.report != nil {
+		c.report.mark(now, sample)
+	}
 	if c.web != nil {
 		c.web.update(c.webID, c.result)
 	}
 }
 
-// End 仅记录首次结束时的错误状态，不访问错误内容。结果只投递至开始时的会话。
+// End 只记录首次结束时的错误状态，不访问错误内容。启用报告后同步写入文件，用 Report 获取结果。
 func (c *Call) End(err error) {
 	if c == nil {
 		return
@@ -112,12 +137,18 @@ func (c *Call) End(err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	session := c.session
-	if session == nil && c.web == nil {
+	if c.result.Result != "" {
 		return
 	}
 	c.session = nil
 	c.stages = nil
-	c.result.Total = time.Since(c.start).Microseconds()
+	end := time.Now()
+	var endSample webSample
+	if c.report != nil {
+		// 报告总耗时止于 End 入口，结束读数也在此刻取得，不包含后续投递和写盘。
+		endSample = processSample()
+	}
+	c.result.Total = end.Sub(c.start).Microseconds()
 	c.result.Result = "ok"
 	if err != nil {
 		c.result.Result = "error"
@@ -126,16 +157,18 @@ func (c *Call) End(err error) {
 		c.web.update(c.webID, c.result)
 		c.web = nil
 	}
-	if session == nil {
-		return
+	if session != nil {
+		// watch 仅输出终态，保留原始阶段供报告使用。先投递再写盘，避免影响观察窗口。
+		result := c.result
+		if session.stages == nil {
+			result.Stages = nil
+			result.Truncated = false
+		}
+		session.results <- result
 	}
-	// Unix watch 仍仅输出终态，网页的阶段信息不会改变原有协议。
-	if session.stages == nil {
-		c.result.Stages = nil
-		c.result.Truncated = false
+	if c.report != nil {
+		c.report.finish(c.result, end, endSample)
 	}
-	// 每个候选最多产生一条记录，通道容量等于候选上限，客户端不会阻塞调用方。
-	session.results <- c.result
 }
 
 // watch 输出终态与总耗时，trace 还记录各阶段耗时。

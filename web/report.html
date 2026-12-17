@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>{{.Point}} · 任务报告 · Go Monitoring</title>
+<style>
+* { box-sizing: border-box; }
+:root {
+  --ink: #18243a; --muted: #596b83; --edge: #e2e7ef; --blue: #3d65df;
+  font: 14px/1.5 Inter, -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  color: var(--ink); background: #f5f7fb; font-variant-numeric: tabular-nums;
+}
+body, h1, h2, p { margin: 0; }
+.wrap { width: min(1100px, 92%); margin: 0 auto; }
+header { background: white; border-bottom: 1px solid var(--edge); }
+.brand, .heading, .title, .summary, .values, .axis, .label { display: flex; align-items: center; gap: 12px; }
+.brand { min-height: 66px; font-size: 20px; letter-spacing: -.6px; font-weight: 680; }
+.brand span { font-weight: 500; font-size: 14px; color: var(--muted); border-left: 1px solid var(--edge); padding-left: 14px; margin-left: 4px; }
+.summary, .heading, .axis { justify-content: space-between; }
+.summary { margin-top: 32px; flex-wrap: wrap; }
+.title { flex-wrap: wrap; }
+h1 { font: 650 26px/1.35 'SFMono-Regular', Consolas, monospace; overflow-wrap: anywhere; }
+.status { display: inline-flex; align-items: center; gap: 6px; font-weight: 550; padding: 3px 10px; border-radius: 6px; background: #def6ed; color: #087452; }
+.failed { background: #fee8ea; color: #ba303a; }
+.status::before, .label::before { content: ''; width: 7px; height: 7px; background: currentColor; border-radius: 50%; }
+.times, .total, .axis, .note, .heading span, small { color: var(--muted); font-size: 13px; }
+.times { display: flex; flex-wrap: wrap; gap: 3px 20px; margin-top: 9px; }
+.total b { display: block; font-size: 28px; letter-spacing: -.7px; color: var(--ink); }
+.total { text-align: right; }
+section { margin: 27px 0; }
+h2 { font-size: 18px; }
+.heading { margin-bottom: 12px; flex-wrap: wrap; gap: 6px; }
+.surface { background: white; border-radius: 13px; border: 1px solid var(--edge); overflow: hidden; }
+.row { display: grid; grid-template-columns: minmax(130px, 25%) 1fr 120px 76px; gap: 18px; align-items: center; padding: 13px 24px; text-align: right; }
+.row+.row, .note { border-top: 1px solid #edf0f5; }
+.row:first-child { padding-block: 9px; background: #fafbfe; color: var(--muted); font-size: 13px; }
+.row :first-child, .row :nth-child(2) { text-align: left; }
+code { font: 500 14px/1.45 'SFMono-Regular', Consolas, monospace; overflow-wrap: anywhere; }
+.track { background: #edf1f8; border-radius: 4px; height: 10px; }
+.track div { height: 100%; background: #5273e2; border-radius: inherit; }
+.note { padding: 11px 24px; }
+.charts { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); }
+article { --tone: var(--blue); padding: 20px 24px; }
+article+article { border-left: 1px solid var(--edge); --tone: #009c88; }
+article:last-child { --tone: #8256d5; }
+.label { gap: 8px; font-weight: 550; }
+.label::before { width: 9px; height: 9px; border-radius: 3px; background: var(--tone); }
+.label small { margin-left: auto; font-weight: normal; }
+.values { gap: 7px; font-size: 22px; font-weight: 600; margin: 6px 0 9px; flex-wrap: wrap; }
+.values span { font-size: 16px; color: #8290a7; }
+.values small { font-weight: normal; }
+.plot { width: 100%; height: 100px; display: block; color: var(--tone); overflow: visible; }
+.axis { margin-top: 6px; font-size: 12px; }
+@media(max-width: 900px) { article { padding: 14px; } .values { font-size: 18px; } .label small { font-size: 11px; } }
+@media(max-width: 760px) {
+  .brand { min-height: 56px; font-size: 17px; gap: 8px; }
+  .summary, section { margin: 20px 0; }
+  h1 { font-size: 21px; }
+  .total b { display: inline; font-size: 18px; margin-left: 8px; }
+  .times { font-size: 12px; }
+  .row { grid-template-columns: minmax(0, 1fr) auto 54px; padding: 12px 14px; gap: 9px; font-size: 13px; }
+  .row:first-child :nth-child(2) { display: none; }
+  .track { grid-row: 2; grid-column: 1/-1; height: 7px; }
+  .note { padding: 10px 14px; font-size: 12px; }
+  .charts { grid-template-columns: 1fr; }
+  article+article { border-left: none; border-top: 1px solid var(--edge); }
+  .plot { height: 75px; }
+}
+@media print { :root { background: white; print-color-adjust: exact; } article, .row { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<header><div class="wrap brand">
+  <svg width="32" height="32" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#3859da"/><path d="M5 19h6l4-10 6 18 4-11 2 3h4" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  Go Monitoring <span>任务执行报告</span>
+</div></header>
+<main class="wrap">
+  <div class="summary">
+    <div>
+      <div class="title"><h1>{{.Point}}</h1>{{if .Failed}}<span class="status failed">失败</span>{{else}}<span class="status">成功</span>{{end}}</div>
+      <div class="times"><span>开始　{{.Start}}</span><span>结束　{{.End}}</span></div>
+    </div>
+    <div class="total">总耗时 <b>{{.Total}}</b></div>
+  </div>
+  <section>
+    <div class="heading"><h2>阶段耗时</h2><span>占比按任务总耗时计算</span></div>
+    <div class="surface">
+      {{if .Stages}}
+      <div class="row"><span>阶段名称</span><span>耗时分布</span><span>耗时</span><span>占比</span></div>
+      {{range .Stages}}
+      <div class="row"><code>{{.Name}}</code><div class="track"><div style="width:{{.Percent}}%"></div></div><span>{{.Duration}}</span><span>{{.Share}}</span></div>
+      {{end}}
+      <div class="note">{{if .Truncated}}仅展示前 16 个阶段。{{end}}{{if .Tail}}未标记耗时 {{.Tail}}，包含末次标记至结束的时间。{{end}}阶段耗时按微秒取整，占比以总耗时为基准，合计可能存在取整偏差。</div>
+      {{else}}<p class="note">本次调用没有记录阶段。</p>{{end}}
+    </div>
+  </section>
+  <section>
+    <div class="heading"><h2>进程运行趋势</h2><span>{{.Samples}} 个采样点{{if .Compressed}} · 已降采样{{end}}</span></div>
+    <div class="surface">
+      <div class="charts">
+      {{range $i,$m := .Metrics}}
+        <article>
+          <div class="label">{{.Name}}<small>{{.Note}}</small></div>
+          <div class="values">{{.Start}} <span>→</span> {{.End}} <small>{{.Unit}}（{{.Delta}}）</small></div>
+          <svg class="plot" viewBox="0 0 300 100" preserveAspectRatio="none" role="img" aria-label="{{.Name}}从 {{.Start}} 到 {{.End}} {{.Unit}}">
+            <defs><linearGradient id="shade{{$i}}" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity=".2"/><stop offset="1" stop-color="currentColor" stop-opacity=".01"/></linearGradient></defs>
+            <path d="M0 10H300M0 50H300M0 90H300" stroke="#dce3ef" stroke-dasharray="3 4"/>
+            <polygon points="0,100 {{.Points}}300,100" fill="url(#shade{{$i}})"/>
+            <polyline points="{{.Points}}" stroke="currentColor" stroke-width="2" stroke-linejoin="round" fill="none" vector-effect="non-scaling-stroke"/>
+            <circle cx="300" cy="{{.LastY}}" r="3.5" fill="currentColor" stroke="white"/>
+          </svg>
+          <div class="axis"><span>开始</span><span>结束</span></div>
+        </article>
+      {{end}}
+      </div>
+      <p class="note">指标覆盖任务执行期间的整个 Go 进程，包含其他并发任务。GC 次数为进程累计值，括号内为起止差值。</p>
+    </div>
+  </section>
+</main>
+</body>
+</html>

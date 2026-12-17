@@ -67,8 +67,8 @@ func (s *Server) StartWeb(port int) (string, error) {
 	if s == nil || s.ctx == nil {
 		return "", errors.New("monitoring: server not started")
 	}
-	s.webMu.Lock()
-	defer s.webMu.Unlock()
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
 	if s.ctx.Err() != nil {
 		return "", errors.New("monitoring: server closed")
 	}
@@ -105,10 +105,14 @@ func (s *Server) StartWeb(port int) (string, error) {
 	return "http://" + addr + "/", nil
 }
 
-func (w *webDashboard) sample() {
+func processSample() webSample {
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
-	sample := webSample{At: time.Now().UnixMilli(), Heap: m.HeapAlloc, Goroutines: runtime.NumGoroutine(), GC: m.NumGC, Pause: m.PauseTotalNs}
+	return webSample{At: time.Now().UnixMilli(), Heap: m.HeapAlloc, Goroutines: runtime.NumGoroutine(), GC: m.NumGC, Pause: m.PauseTotalNs}
+}
+
+func (w *webDashboard) sample() {
+	sample := processSample()
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if len(w.samples) == sampleLimit {
