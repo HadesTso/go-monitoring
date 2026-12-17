@@ -8,10 +8,10 @@ Diagnostics are off by default. Call `Start` to open a Unix domain socket in a p
 
 ## Install
 
-Run this command in your application's Go module to install v0.3.0.
+Run this command in your application's Go module to install v0.3.1.
 
 ```sh
-go get github.com/HadesTso/go-monitoring@v0.3.0
+go get github.com/HadesTso/go-monitoring@v0.3.1
 ```
 
 ## Save an offline HTML report when a job ends
@@ -59,7 +59,7 @@ func runJob(work func(*monitoring.Call) error) error {
 Run the published demo directly with Go.
 
 ```sh
-GOWORK=off go run github.com/HadesTso/go-monitoring/examples/web@v0.3.0
+GOWORK=off go run github.com/HadesTso/go-monitoring/examples/web@v0.3.1
 ```
 
 Run the [continuous demo](examples/web/main.go) from the repository root and open the printed `http://127.0.0.1:port/` URL. The Chinese dashboard shows live Go runtime samples and measured stage times for simulated jobs, including failures. Press Ctrl+C to stop.
@@ -103,6 +103,37 @@ call.End(err)
 - The server samples heap usage, goroutine count, and cumulative GC cycles every second. View the last minute or five minutes. Pausing the page keeps the sampler running. The page retries automatically after a disconnect.
 - Counters cover registered calls since the dashboard started. Search the 100 most recently started calls by name, status, and minimum duration. Select a row to inspect up to 16 stages. Errors appear only as failure status.
 - `server.Close()` closes both listeners. Live dashboard history lives in process memory. For short-lived jobs, enable offline reports as described above.
+
+## Task lifecycle
+
+Task start, end, duration and status are available through a public query API — no need to parse the dashboard JSON or Unix socket output. Once `StartWeb` is enabled, the 100 most recent calls tracked by the dashboard are available via `Server.Calls()`, including in-flight calls whose `Duration` is the elapsed time at query time.
+
+```go
+server, err := monitoring.Start(map[string][]string{"job": {"fetch", "save"}})
+if err != nil {
+    return err
+}
+defer server.Close()
+if _, err := server.StartWeb(0); err != nil {
+    return err
+}
+
+call := server.Begin("job")
+call.Step("fetch")
+// The running call is already visible with a live duration.
+for _, record := range server.Calls() {
+    fmt.Printf("#%d %s %s %s\n", record.ID, record.Point, record.Status, record.Duration)
+}
+call.Step("save")
+call.End(nil)
+fmt.Println("status:", call.Status()) // success
+```
+
+- `TaskStatus` makes the four states explicit: `StatusUnknown` (not observed / not started), `StatusRunning` (`Begin` without `End`), `StatusSuccess` (`End(nil)`) and `StatusFailed` (`End(err)`). `String()` returns `unknown`/`running`/`success`/`failed`; `(*Call).Status()` queries a single call and is safe across goroutines.
+- `Server.Calls()` returns `[]CallRecord`: call ID, point, status, start time, duration, stage durations in `Step` order and the truncation flag. The result is a copy that callers may retain and read concurrently. Records are newest first, capped at 100. It returns `nil` when the dashboard was never enabled, has been closed, or the `Server` is nil.
+- `End(err)` records only the first completion status and total duration (measured up to entry into `End`); repeated `End` calls change nothing, and error text never enters diagnostic output. Stage durations run from `Begin` or the previous registered `Step`, up to 16 stages.
+- Compatibility: internals and Unix/web output keep the v0.3.0 `ok`/`error`/`running` strings. `TaskStatus` is an added read-only view that changes neither behavior nor output. `Begin` on an idle `Server` still returns nil.
+- Runnable example: `GOWORK=off go run ./examples/lifecycle`.
 
 ## Runtime metrics
 
@@ -169,7 +200,7 @@ Each `Server` allows one active observation session at a time. A session lasts u
 For local development, place your module and the `go-monitoring` checkout in sibling directories. Add these lines to your module’s `go.mod` file.
 
 ```go
-require github.com/HadesTso/go-monitoring v0.3.0
+require github.com/HadesTso/go-monitoring v0.3.1
 replace github.com/HadesTso/go-monitoring => ../go-monitoring
 ```
 
@@ -216,5 +247,6 @@ GOWORK=off go vet ./...
 
 ## Change log
 
+- 2026-12-17: Released v0.3.1 with a public task lifecycle query API (`TaskStatus`, `CallRecord`, `Server.Calls()`, `(*Call).Status()`) with visibility into running calls and live elapsed time, plus the `examples/lifecycle` demo. No change to v0.3.0 behavior or output formats.
 - 2026-12-17: Released v0.3.0 with process-wide runtime metrics sampling and public readers (`EnableRuntimeMetrics`, `RuntimeMetrics`, `RuntimeMetricsHistory`), with CPU trends in the dashboard, offline report, and `dashboard` command.
 - 2026-12-17: Released v0.2.1 with opt-in offline HTML reports, keeping the v0.2.0 `Start`, `StartWeb`, `Begin`, `Step`, `End`, and `Close` call patterns.

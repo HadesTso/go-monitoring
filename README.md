@@ -6,10 +6,10 @@ Go 1.21+ 的本机诊断包，只依赖标准库。导入包时没有监听或�
 
 ## 安装
 
-在调用方的 Go 模块中安装 v0.3.0。
+在调用方的 Go 模块中安装 v0.3.1。
 
 ```sh
-go get github.com/HadesTso/go-monitoring@v0.3.0
+go get github.com/HadesTso/go-monitoring@v0.3.1
 ```
 
 ## 任务结束后自动保存 HTML 报告
@@ -57,7 +57,7 @@ func runJob(work func(*monitoring.Call) error) error {
 可直接运行发布版示例。
 
 ```sh
-GOWORK=off go run github.com/HadesTso/go-monitoring/examples/web@v0.3.0
+GOWORK=off go run github.com/HadesTso/go-monitoring/examples/web@v0.3.1
 ```
 
 在仓库根目录启动[持续运行示例](examples/web/main.go)，打开终端打印的 `http://127.0.0.1:端口/`。示例循环执行模拟任务，展示实际测得的运行时数据、阶段耗时和模拟失败。按 Ctrl+C 退出。
@@ -101,6 +101,37 @@ call.End(err)
 - 每秒采集当前进程的堆内存、协程和累计 GC 次数，可切换最近 1 或 5 分钟。暂停按钮冻结页面刷新，后台继续采样。连接中断时页面自动重试。
 - 看板启用后累计统计所有已注册观察点的调用。列表按开始时间展示最近 100 次，支持按名称、状态和最短耗时筛选。点击一行查看最多 16 个阶段的耗时。错误仅记录失败状态。
 - `server.Close()` 关闭看板和 Unix 套接字。实时看板历史保存在进程内存中。短时定时命令可按上文开启离线报告。
+
+## 任务生命周期（Task Lifecycle）
+
+任务开始、结束、耗时和状态可通过公开的查询 API 读取，无需解析看板 JSON 或 Unix 套接字输出。启用 `StartWeb` 后，看板记录的最近 100 次调用可用 `Server.Calls()` 获得，运行中的任务同样可见，其 `Duration` 是查询时刻的实时耗时。
+
+```go
+server, err := monitoring.Start(map[string][]string{"job": {"fetch", "save"}})
+if err != nil {
+    return err
+}
+defer server.Close()
+if _, err := server.StartWeb(0); err != nil {
+    return err
+}
+
+call := server.Begin("job")
+call.Step("fetch")
+// 任务尚未结束即可查询到 StatusRunning 和实时耗时。
+for _, record := range server.Calls() {
+    fmt.Printf("#%d %s %s %s\n", record.ID, record.Point, record.Status, record.Duration)
+}
+call.Step("save")
+call.End(nil)
+fmt.Println("状态：", call.Status()) // success
+```
+
+- `TaskStatus` 显式表达四种状态：`StatusUnknown`（未观察/未开始）、`StatusRunning`（已 `Begin` 未 `End`）、`StatusSuccess`（`End(nil)`）、`StatusFailed`（`End(err)`）。`String()` 返回 `unknown`/`running`/`success`/`failed`；`(*Call).Status()` 查询单个调用，多协程安全。
+- `Server.Calls()` 返回 `[]CallRecord`：调用序号、观察点、状态、开始时间、耗时、按 `Step` 顺序的阶段耗时和截断标记。结果是副本，可长期持有并并发读取，按开始时间从新到旧，最多 100 条。未启用看板、看板已关闭或 `Server` 为 nil 时返回 `nil`。
+- `End(err)` 只记录首次结束的状态与总耗时（计至 `End` 入口），重复 `End` 不改变结果；错误内容不进入任何诊断输出。阶段耗时自上个有效 `Step` 或 `Begin` 起算，最多 16 个。
+- 兼容说明：内部及 Unix/Web 输出仍使用 v0.3.0 的 `ok`/`error`/`running` 字符串，`TaskStatus` 只是新增的只读视图，不改变既有行为；空闲 `Server` 的 `Begin` 仍返回 nil。
+- 可运行示例：`GOWORK=off go run ./examples/lifecycle`。
 
 ## 运行时指标（Runtime Metrics）
 
@@ -153,7 +184,7 @@ printf 'trace job 10s 3 20ms\n' | nc -U "$sock"
 本地联调时，假设调用方模块与 `go-monitoring` 源码目录同级，在调用方的 `go.mod` 中添加以下内容。
 
 ```go
-require github.com/HadesTso/go-monitoring v0.3.0
+require github.com/HadesTso/go-monitoring v0.3.1
 replace github.com/HadesTso/go-monitoring => ../go-monitoring
 ```
 
@@ -193,5 +224,6 @@ GOWORK=off go vet ./...
 
 ## 变更记录
 
+- 2026-12-17：发布 v0.3.1，新增任务生命周期公开查询 API（`TaskStatus`、`CallRecord`、`Server.Calls()`、`(*Call).Status()`），运行中调用可见且带实时耗时；新增 `examples/lifecycle` 示例。不改变 v0.3.0 的行为与输出格式。
 - 2026-12-17：发布 v0.3.0，新增进程级运行时指标采样与公开读取 API（`EnableRuntimeMetrics`、`RuntimeMetrics`、`RuntimeMetricsHistory`），看板、离线报告和 `dashboard` 命令加入 CPU 趋势。
 - 2026-12-17：发布 v0.2.1，新增按任务显式启用的离线 HTML 报告，保留 v0.2.0 的 `Start`、`StartWeb`、`Begin`、`Step`、`End` 和 `Close` 调用方式。
