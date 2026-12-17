@@ -6,10 +6,10 @@ Go 1.21+ 的本机诊断包，只依赖标准库。导入包时没有监听或�
 
 ## 安装
 
-在调用方的 Go 模块中安装 v0.2.1。
+在调用方的 Go 模块中安装 v0.3.0。
 
 ```sh
-go get github.com/HadesTso/go-monitoring@v0.2.1
+go get github.com/HadesTso/go-monitoring@v0.3.0
 ```
 
 ## 任务结束后自动保存 HTML 报告
@@ -57,7 +57,7 @@ func runJob(work func(*monitoring.Call) error) error {
 可直接运行发布版示例。
 
 ```sh
-GOWORK=off go run github.com/HadesTso/go-monitoring/examples/web@v0.2.1
+GOWORK=off go run github.com/HadesTso/go-monitoring/examples/web@v0.3.0
 ```
 
 在仓库根目录启动[持续运行示例](examples/web/main.go)，打开终端打印的 `http://127.0.0.1:端口/`。示例循环执行模拟任务，展示实际测得的运行时数据、阶段耗时和模拟失败。按 Ctrl+C 退出。
@@ -102,6 +102,33 @@ call.End(err)
 - 看板启用后累计统计所有已注册观察点的调用。列表按开始时间展示最近 100 次，支持按名称、状态和最短耗时筛选。点击一行查看最多 16 个阶段的耗时。错误仅记录失败状态。
 - `server.Close()` 关闭看板和 Unix 套接字。实时看板历史保存在进程内存中。短时定时命令可按上文开启离线报告。
 
+## 运行时指标（Runtime Metrics）
+
+进程级的 CPU、堆内存、GC 和 Goroutine 采样，与具体任务观察点无关。在 `Start` 之后调用一次 `EnableRuntimeMetrics`，采样器就在独立协程按指定间隔运行，`Close` 时干净停止。默认间隔 1 秒（小于 10 毫秒按 10 毫秒处理），滚动窗口保留最近 5 分钟、最多 600 个样本。实现只依赖标准库：`runtime/metrics` 的 `/cpu/classes/total`、`/cpu/classes/idle` 等累计计数器相邻读数的差值换算为利用率，内存、GC 和协程数取自 `runtime.ReadMemStats`。CPU 类计数器只在 GC 的 STW 快照中刷新，采样间隔内没有 GC 时回退到标准库 `syscall.Getrusage` 的进程 CPU 时间（同样按 `GOMAXPROCS` 归一化）；非 Unix 平台仍只使用 runtime/metrics 计数器。
+
+```go
+server, err := monitoring.Start(map[string][]string{"job": {"fetch", "save"}})
+if err != nil {
+    return err
+}
+defer server.Close()
+if err := server.EnableRuntimeMetrics(500 * time.Millisecond); err != nil {
+    return err
+}
+// 任意协程可并发读取，互不影响。
+latest := server.RuntimeMetrics()
+history := server.RuntimeMetricsHistory() // 返回副本
+fmt.Printf("CPU %.1f%% · 堆 %.2f MiB · Goroutine %d · GC %d\n",
+    latest.CPUPercent, float64(latest.HeapAlloc)/(1<<20), latest.Goroutines, latest.GCCount)
+fmt.Println("窗口样本数", len(history))
+```
+
+- `EnableRuntimeMetrics(interval time.Duration) error`：`interval <= 0` 使用默认 1 秒。每个 `Server` 只能启用一次；可在 `StartWeb`、`EnableReport` 之前或之后调用。未启用时 `RuntimeMetrics()` 返回零值，`RuntimeMetricsHistory()` 返回 `nil`，不会启动后台协程。
+- `RuntimeMetrics()` 返回最近一次采样；`RuntimeMetricsHistory()` 返回滚动窗口内样本的副本。两者可被多个协程并发调用，返回值不与采样器共享内部状态。
+- `CPUPercent` 取值 0–100，表示进程占用全部可用核心的比例（不按核心数平均）。首次采样没有基准读数，返回 0。指标覆盖**整个 Go 进程**，包含其他并发任务以及运行时自身的 GC、scavenge 活动，不是单个任务的统计。
+- 启用后看板新增 CPU 利用率曲线，`/api/snapshot` 每个样本带 `cpu` 字段并提供最新读数的 `runtime` 对象；离线报告的「运行时指标」区块增加 CPU 趋势；Unix 套接字的 `dashboard` 命令增加 `cpu_percent`。即使未调用 `EnableRuntimeMetrics`，看板和报告在自身采样时也会带上 CPU 读数。
+- 可运行示例：`GOWORK=off go run ./examples/runtime -interval 200ms`，同时打印公开 API 的读数并生成离线报告。
+
 ## Unix 套接字示例
 
 在完整源码的根目录运行 `GOWORK=off go run ./examples/basic`。示例每 250 毫秒模拟一次任务，每第三次延迟约 35 毫秒后返回错误。在同一台机器上以相同用户打开另一个终端，将示例输出的套接字路径填入 `sock`，用支持 Unix 套接字的 `nc` 逐条查询。用 Ctrl+C 停止示例。
@@ -126,7 +153,7 @@ printf 'trace job 10s 3 20ms\n' | nc -U "$sock"
 本地联调时，假设调用方模块与 `go-monitoring` 源码目录同级，在调用方的 `go.mod` 中添加以下内容。
 
 ```go
-require github.com/HadesTso/go-monitoring v0.2.1
+require github.com/HadesTso/go-monitoring v0.3.0
 replace github.com/HadesTso/go-monitoring => ../go-monitoring
 ```
 
@@ -166,4 +193,5 @@ GOWORK=off go vet ./...
 
 ## 变更记录
 
+- 2026-12-17：发布 v0.3.0，新增进程级运行时指标采样与公开读取 API（`EnableRuntimeMetrics`、`RuntimeMetrics`、`RuntimeMetricsHistory`），看板、离线报告和 `dashboard` 命令加入 CPU 趋势。
 - 2026-12-17：发布 v0.2.1，新增按任务显式启用的离线 HTML 报告，保留 v0.2.0 的 `Start`、`StartWeb`、`Begin`、`Step`、`End` 和 `Close` 调用方式。

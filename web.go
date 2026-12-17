@@ -10,6 +10,7 @@ import (
 	"os"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -22,11 +23,12 @@ const (
 )
 
 type webSample struct {
-	At         int64  `json:"at"` // Unix 毫秒
-	Heap       uint64 `json:"heap"`
-	Goroutines int    `json:"goroutines"`
-	GC         uint32 `json:"gc"`
-	Pause      uint64 `json:"pause"` // 累计 GC 暂停纳秒数
+	At         int64   `json:"at"`  // Unix 毫秒
+	CPU        float64 `json:"cpu"` // 采样间隔内的进程 CPU 利用率（0-100）
+	Heap       uint64  `json:"heap"`
+	Goroutines int     `json:"goroutines"`
+	GC         uint32  `json:"gc"`
+	Pause      uint64  `json:"pause"` // 累计 GC 暂停纳秒数
 }
 
 type webCall struct {
@@ -41,15 +43,16 @@ type webCall struct {
 }
 
 type webSnapshot struct {
-	PID      int         `json:"pid"`
-	Go       string      `json:"go"`
-	Platform string      `json:"platform"`
-	Uptime   int64       `json:"uptime_ms"` // 从看板启动开始计时
-	Samples  []webSample `json:"samples"`
-	Calls    []webCall   `json:"calls"`
-	Running  uint64      `json:"running"`
-	Success  uint64      `json:"success"`
-	Failed   uint64      `json:"failed"`
+	PID      int            `json:"pid"`
+	Go       string         `json:"go"`
+	Platform string         `json:"platform"`
+	Uptime   int64          `json:"uptime_ms"` // 从看板启动开始计时
+	Samples  []webSample    `json:"samples"`
+	Runtime  *RuntimeSample `json:"runtime,omitempty"` // 运行时指标启用时为最近一次采样
+	Calls    []webCall      `json:"calls"`
+	Running  uint64         `json:"running"`
+	Success  uint64         `json:"success"`
+	Failed   uint64         `json:"failed"`
 }
 
 type webDashboard struct {
@@ -59,6 +62,7 @@ type webDashboard struct {
 	samples                []webSample
 	calls                  [callLimit]webCall
 	total, success, failed uint64
+	runtime                atomic.Pointer[runtimeSampler]
 }
 
 // StartWeb 在 IPv4 回环地址上启动中文看板并返回访问地址，端口 0 由系统分配。
@@ -81,6 +85,7 @@ func (s *Server) StartWeb(port int) (string, error) {
 	}
 	addr := ln.Addr().String()
 	web := &webDashboard{started: time.Now(), samples: make([]webSample, 0, sampleLimit)}
+	web.runtime.Store(s.runtime.Load())
 	web.http = &http.Server{Addr: addr, Handler: web, ReadTimeout: 3 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 8192}
 	web.sample()
 	s.web.Store(web)
@@ -108,7 +113,7 @@ func (s *Server) StartWeb(port int) (string, error) {
 func processSample() webSample {
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
-	return webSample{At: time.Now().UnixMilli(), Heap: m.HeapAlloc, Goroutines: runtime.NumGoroutine(), GC: m.NumGC, Pause: m.PauseTotalNs}
+	return webSample{At: time.Now().UnixMilli(), CPU: processCPU.utilization(), Heap: m.HeapAlloc, Goroutines: runtime.NumGoroutine(), GC: m.NumGC, Pause: m.PauseTotalNs}
 }
 
 func (w *webDashboard) sample() {
@@ -164,8 +169,13 @@ func (w *webDashboard) snapshot() webSnapshot {
 		}
 		calls = append(calls, call)
 	}
+	var latest *RuntimeSample
+	if sampler := w.runtime.Load(); sampler != nil {
+		sample := sampler.Latest()
+		latest = &sample
+	}
 	return webSnapshot{PID: os.Getpid(), Go: runtime.Version(), Platform: runtime.GOOS + "/" + runtime.GOARCH, Uptime: now.Sub(w.started).Milliseconds(),
-		Samples: append([]webSample(nil), w.samples...), Calls: calls, Running: w.total - w.success - w.failed, Success: w.success, Failed: w.failed}
+		Samples: append([]webSample(nil), w.samples...), Runtime: latest, Calls: calls, Running: w.total - w.success - w.failed, Success: w.success, Failed: w.failed}
 }
 
 func (w *webDashboard) ServeHTTP(out http.ResponseWriter, r *http.Request) {

@@ -41,10 +41,12 @@ code { font: 500 14px/1.45 'SFMono-Regular', Consolas, monospace; overflow-wrap:
 .track { background: #edf1f8; border-radius: 4px; height: 10px; }
 .track div { height: 100%; background: #5273e2; border-radius: inherit; }
 .note { padding: 11px 24px; }
-.charts { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); }
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
 article { --tone: var(--blue); padding: 20px 24px; }
-article+article { border-left: 1px solid var(--edge); --tone: #009c88; }
-article:last-child { --tone: #8256d5; }
+article+article { border-left: 1px solid var(--edge); }
+article:nth-child(2) { --tone: #009c88; }
+article:nth-child(3) { --tone: #8256d5; }
+article:nth-child(4) { --tone: #d2802c; }
 .label { gap: 8px; font-weight: 550; }
 .label::before { width: 9px; height: 9px; border-radius: 3px; background: var(--tone); }
 .label small { margin-left: auto; font-weight: normal; }
@@ -97,7 +99,7 @@ article:last-child { --tone: #8256d5; }
     </div>
   </section>
   <section>
-    <div class="heading"><h2>进程运行趋势</h2><span>{{.Samples}} 个采样点{{if .Compressed}} · 已降采样{{end}}</span></div>
+    <div class="heading"><h2 id="runtime-metrics">运行时指标 · 进程趋势</h2><span>{{.Samples}} 个采样点{{if .Compressed}} · 已降采样{{end}}</span></div>
     <div class="surface">
       <div class="charts">
       {{range $i,$m := .Metrics}}
@@ -115,7 +117,7 @@ article:last-child { --tone: #8256d5; }
         </article>
       {{end}}
       </div>
-      <p class="note">指标覆盖任务执行期间的整个 Go 进程，包含其他并发任务。GC 次数为进程累计值，括号内为起止差值。</p>
+      <p class="note">指标覆盖任务执行期间的整个 Go 进程，包含其他并发任务。CPU 利用率为采样间隔内进程占用全部可用核心的比例；GC 次数为进程累计值，括号内为起止差值。</p>
     </div>
   </section>
 </main>

@@ -8,10 +8,10 @@ Diagnostics are off by default. Call `Start` to open a Unix domain socket in a p
 
 ## Install
 
-Run this command in your application’s Go module to install v0.2.1.
+Run this command in your application's Go module to install v0.3.0.
 
 ```sh
-go get github.com/HadesTso/go-monitoring@v0.2.1
+go get github.com/HadesTso/go-monitoring@v0.3.0
 ```
 
 ## Save an offline HTML report when a job ends
@@ -59,7 +59,7 @@ func runJob(work func(*monitoring.Call) error) error {
 Run the published demo directly with Go.
 
 ```sh
-GOWORK=off go run github.com/HadesTso/go-monitoring/examples/web@v0.2.1
+GOWORK=off go run github.com/HadesTso/go-monitoring/examples/web@v0.3.0
 ```
 
 Run the [continuous demo](examples/web/main.go) from the repository root and open the printed `http://127.0.0.1:port/` URL. The Chinese dashboard shows live Go runtime samples and measured stage times for simulated jobs, including failures. Press Ctrl+C to stop.
@@ -104,6 +104,33 @@ call.End(err)
 - Counters cover registered calls since the dashboard started. Search the 100 most recently started calls by name, status, and minimum duration. Select a row to inspect up to 16 stages. Errors appear only as failure status.
 - `server.Close()` closes both listeners. Live dashboard history lives in process memory. For short-lived jobs, enable offline reports as described above.
 
+## Runtime metrics
+
+Process-wide sampling of CPU, heap memory, GC and goroutine count, independent of any task observation point. Call `EnableRuntimeMetrics` once after `Start`; a dedicated goroutine samples at the chosen interval and `Close` stops it cleanly. The default interval is one second (values below 10 ms are clamped to 10 ms), and a bounded rolling window keeps the last five minutes, capped at 600 samples. The implementation uses only the standard library: CPU utilization comes from deltas of the cumulative `runtime/metrics` `/cpu/classes/total` and `/cpu/classes/idle` counters, while memory, GC and goroutines come from `runtime.ReadMemStats`. The CPU-class counters only refresh at GC stop-the-world snapshots; when no GC occurs during a sampling interval, the sampler falls back to process CPU time from the standard library's `syscall.Getrusage` (normalized by `GOMAXPROCS` as well). Non-Unix platforms keep using only the runtime/metrics counters.
+
+```go
+server, err := monitoring.Start(map[string][]string{"job": {"fetch", "save"}})
+if err != nil {
+    return err
+}
+defer server.Close()
+if err := server.EnableRuntimeMetrics(500 * time.Millisecond); err != nil {
+    return err
+}
+// Any goroutine may read concurrently; the two calls do not share state.
+latest := server.RuntimeMetrics()
+history := server.RuntimeMetricsHistory() // a copy
+fmt.Printf("CPU %.1f%% · heap %.2f MiB · goroutines %d · GC %d\n",
+    latest.CPUPercent, float64(latest.HeapAlloc)/(1<<20), latest.Goroutines, latest.GCCount)
+fmt.Println("window size", len(history))
+```
+
+- `EnableRuntimeMetrics(interval time.Duration) error`: `interval <= 0` selects the one-second default. It can be called only once per `Server`, before or after `StartWeb` / `EnableReport`. When disabled, `RuntimeMetrics()` returns a zero value, `RuntimeMetricsHistory()` returns `nil`, and no background goroutine is started.
+- `RuntimeMetrics()` returns the latest sample; `RuntimeMetricsHistory()` returns a copy of the rolling window. Both are safe for concurrent readers and never expose internal state.
+- `CPUPercent` is in the range 0–100 and expresses the share of all available cores used by the process (not divided by core count). The first sample has no baseline and returns 0. Metrics cover the **entire Go process**, including other concurrent tasks and the runtime's own GC and scavenging activity; they are not per-call figures.
+- Once enabled, the dashboard adds a CPU utilization chart, `/api/snapshot` carries a `cpu` field on every sample plus a latest `runtime` object, the offline report's runtime-metrics section adds a CPU trend, and the Unix `dashboard` command adds `cpu_percent`. Dashboard and report sampling also include CPU even without calling `EnableRuntimeMetrics`.
+- Runnable example: `GOWORK=off go run ./examples/runtime -interval 200ms`, which prints the public API readings and generates an offline report.
+
 ## Unix socket example
 
 From the repository root, run the [example](examples/basic/main.go) with the following command.
@@ -142,7 +169,7 @@ Each `Server` allows one active observation session at a time. A session lasts u
 For local development, place your module and the `go-monitoring` checkout in sibling directories. Add these lines to your module’s `go.mod` file.
 
 ```go
-require github.com/HadesTso/go-monitoring v0.2.1
+require github.com/HadesTso/go-monitoring v0.3.0
 replace github.com/HadesTso/go-monitoring => ../go-monitoring
 ```
 
@@ -189,4 +216,5 @@ GOWORK=off go vet ./...
 
 ## Change log
 
+- 2026-12-17: Released v0.3.0 with process-wide runtime metrics sampling and public readers (`EnableRuntimeMetrics`, `RuntimeMetrics`, `RuntimeMetricsHistory`), with CPU trends in the dashboard, offline report, and `dashboard` command.
 - 2026-12-17: Released v0.2.1 with opt-in offline HTML reports, keeping the v0.2.0 `Start`, `StartWeb`, `Begin`, `Step`, `End`, and `Close` call patterns.

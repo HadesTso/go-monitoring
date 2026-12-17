@@ -60,9 +60,10 @@ func newReportPage(result callResult, start, end time.Time, samples []reportSamp
 	heap := chartMetric(samples, "堆内存", "MiB", 2, func(s webSample) float64 { return float64(s.Heap) / (1 << 20) })
 	routines := chartMetric(samples, "Goroutine", "个", 0, func(s webSample) float64 { return float64(s.Goroutines) })
 	gc := chartMetric(samples, "GC 次数", "次", 0, func(s webSample) float64 { return float64(s.GC) })
+	cpu := chartMetric(samples, "CPU 利用率", "%", 1, func(s webSample) float64 { return s.CPU })
 	pause := samples[len(samples)-1].Pause - samples[0].Pause
 	gc.Note = fmt.Sprintf("期间暂停 %.2f ms", float64(pause)/1e6)
-	page.Metrics = []reportMetric{heap, routines, gc}
+	page.Metrics = []reportMetric{heap, routines, gc, cpu}
 	return page
 }
 

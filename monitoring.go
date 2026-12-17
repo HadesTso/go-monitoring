@@ -23,7 +23,8 @@ type Server struct {
 	active      atomic.Pointer[observation]
 	web         atomic.Pointer[webDashboard] // 未启用时保持空指针，避免后台采样
 	reports     atomic.Pointer[reporter]
-	lifecycleMu sync.Mutex // 串行化看板、报告启动与服务关闭
+	runtime     atomic.Pointer[runtimeSampler] // 进程级运行时采样器，未启用时为空
+	lifecycleMu sync.Mutex                     // 串行化看板、报告启动与服务关闭
 	ctx         context.Context
 	cancel      context.CancelFunc
 	wg          sync.WaitGroup
@@ -78,6 +79,64 @@ func validName(name string) bool {
 
 // Socket 返回本进程的本机套接字路径。
 func (s *Server) Socket() string { return s.listener.Addr().String() }
+
+// EnableRuntimeMetrics 开启进程级运行时采样。interval 为采样间隔，小于等于 0 时使用
+// 默认值 1 秒，小于 10 毫秒按 10 毫秒处理。独立协程按间隔采样，滚动窗口保留最近
+// 五分钟、最多 600 个样本；Server.Close 会干净地停止采样。指标覆盖整个 Go 进程，
+// 包含其他并发任务，与具体观察点无关。可在 Start 之后、Close 之前任意时刻调用一次。
+func (s *Server) EnableRuntimeMetrics(interval time.Duration) error {
+	if s == nil || s.ctx == nil {
+		return errors.New("monitoring: server not started")
+	}
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+	if s.ctx.Err() != nil {
+		return errors.New("monitoring: server closed")
+	}
+	if s.runtime.Load() != nil {
+		return errors.New("monitoring: runtime metrics already enabled")
+	}
+	if interval <= 0 {
+		interval = defaultRuntimeInterval
+	} else if interval < minRuntimeInterval {
+		interval = minRuntimeInterval
+	}
+	sampler := newRuntimeSampler(interval)
+	sampler.sampleOnce() // 立即提供一次读数，无需等待首个间隔
+	s.runtime.Store(sampler)
+	if web := s.web.Load(); web != nil {
+		web.runtime.Store(sampler)
+	}
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		sampler.run(s.ctx)
+	}()
+	return nil
+}
+
+// RuntimeMetrics 返回最近一次运行时采样；未启用或尚未采样时返回零值。
+func (s *Server) RuntimeMetrics() RuntimeSample {
+	if s == nil {
+		return RuntimeSample{}
+	}
+	if sampler := s.runtime.Load(); sampler != nil {
+		return sampler.Latest()
+	}
+	return RuntimeSample{}
+}
+
+// RuntimeMetricsHistory 返回滚动窗口内样本的副本；未启用时返回 nil。
+// 可被多个协程并发调用，返回值与采样器内部状态隔离。
+func (s *Server) RuntimeMetricsHistory() []RuntimeSample {
+	if s == nil {
+		return nil
+	}
+	if sampler := s.runtime.Load(); sampler != nil {
+		return sampler.History()
+	}
+	return nil
+}
 
 // Close 终止观察并等待监听和客户端协程退出，重复调用安全。
 func (s *Server) Close() error {

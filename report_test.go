@@ -32,7 +32,7 @@ func readReport(t *testing.T, c *Call, dir string) string {
 		t.Fatal(err)
 	}
 	html := string(body)
-	for _, text := range []string{"<h1>job</h1>", "开始", "结束", "总耗时", "堆内存", "Goroutine", "GC 次数", "整个 Go 进程", "</html>"} {
+	for _, text := range []string{"<h1>job</h1>", "开始", "结束", "总耗时", "堆内存", "Goroutine", "GC 次数", "CPU 利用率", `id="runtime-metrics"`, "整个 Go 进程", "</html>"} {
 		if !strings.Contains(html, text) {
 			t.Fatal("报告缺少", text)
 		}
@@ -73,7 +73,7 @@ func TestReportShortTask(t *testing.T) {
 		t.Fatal("首次 End 结果错误")
 	}
 	html = readReport(t, failed, dir)
-	if !strings.Contains(html, ">失败<") || !strings.Contains(html, "没有记录阶段") || strings.Count(html, "<polyline") != 3 || !strings.Contains(html, "300.00,") {
+	if !strings.Contains(html, ">失败<") || !strings.Contains(html, "没有记录阶段") || strings.Count(html, "<polyline") != 4 || !strings.Contains(html, "300.00,") {
 		t.Fatal("无阶段短任务缺少失败状态或起止采样")
 	}
 	if items, err := os.ReadDir(dir); err != nil || len(items) != 2 {

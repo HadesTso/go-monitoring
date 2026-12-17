@@ -87,7 +87,7 @@ function chart(title, color, value, unit, digits) {
   }
   return draw;
 }
-const charts = [chart('堆内存','#3d65df',s=>s.heap/1048576,'MiB',2), chart('Goroutine','#009c88',s=>s.goroutines,'个',0),chart('GC 次数','#8256d5',s=>s.gc,'次',0)];
+const charts = [chart('CPU 利用率','#d2802c',s=>s.cpu||0,'%',1),chart('堆内存','#3d65df',s=>s.heap/1048576,'MiB',2),chart('Goroutine','#009c88',s=>s.goroutines,'个',0),chart('GC 次数','#8256d5',s=>s.gc,'次',0)];
 const drawCharts = () => charts.forEach(draw=>draw());
 window.addEventListener('resize',drawCharts);
 for (const button of el('range').children) {

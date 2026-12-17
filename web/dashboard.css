@@ -44,7 +44,7 @@ h1, h2 { font-size: 22px; letter-spacing: -.4px; line-height: 1.4; }
 #range button { color: var(--muted); border: none; min-height: 30px; background: transparent; font-size: 13px; }
 #range [aria-pressed=true] { background: white; box-shadow: 0 1px 3px #1026491f; color: var(--primary); font-weight: 600; }
 .surface { background: white; border-radius: 13px; border: 1px solid var(--edge); overflow: hidden; box-shadow: 0 2px 4px #2a3d5f04; }
-#charts { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); }
+#charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
 .chart { padding: 21px 24px 15px; position: relative; }
 .chart+.chart { border-left: 1px solid var(--edge); }
 .metric { gap: 8px; font-size: 14px; font-weight: 550; }
